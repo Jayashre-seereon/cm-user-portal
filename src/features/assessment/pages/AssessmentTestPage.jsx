@@ -51,6 +51,29 @@ function isAptitudeSection(section, index) {
   return key.includes("apt") || key.includes("cognit") || getDomainMeta(section, index)?.id === "aptitude";
 }
 
+// "I Don't Know" counts as answered for progress, but is sent with no option so it scores 0.
+function hasAnswer(a) {
+  return Boolean(
+    a &&
+      (a.dontKnow === true ||
+        (a.likertValue !== undefined && a.likertValue !== null) ||
+        (a.selectedOptionId !== undefined && a.selectedOptionId !== null) ||
+        (a.optionKey !== undefined && a.optionKey !== null))
+  );
+}
+
+function toSavePayload(questionId, ans) {
+  if (ans?.dontKnow === true) return { questionId, dontKnow: true };
+  return {
+    questionId,
+    ...(ans.likertValue !== undefined && ans.likertValue !== null ? { likertValue: ans.likertValue } : {}),
+    ...(ans.selectedOptionId !== undefined && ans.selectedOptionId !== null ? { selectedOptionId: ans.selectedOptionId } : {}),
+    ...(ans.optionKey !== undefined && ans.optionKey !== null ? { optionKey: ans.optionKey } : {}),
+  };
+}
+
+const DONT_KNOW_ANSWER = { selectedOptionId: null, optionKey: null, dontKnow: true };
+
 export default function AssessmentTestPage() {
   const { attemptId } = useParams();
   const navigate = useNavigate();
@@ -103,7 +126,9 @@ export default function AssessmentTestPage() {
       loadedSections.forEach((sec) => {
         if (Array.isArray(sec.questions)) {
           sec.questions.forEach((q) => {
-            if (q.userAnswer) {
+            if (q.userAnswer?.dontKnow === true) {
+              initialAnswers[q.id] = { ...DONT_KNOW_ANSWER };
+            } else if (q.userAnswer) {
               initialAnswers[q.id] = {
                 likertValue: q.userAnswer.likertValue ?? q.userAnswer.value ?? null,
                 selectedOptionId: q.userAnswer.selectedOptionId ?? q.userAnswer.optionId ?? null,
@@ -186,12 +211,7 @@ export default function AssessmentTestPage() {
   }, [sections]);
 
   const totalAnsweredCount = useMemo(() => {
-    return Object.values(answers).filter(
-      (a) =>
-        (a && a.likertValue !== undefined && a.likertValue !== null) ||
-        (a && a.selectedOptionId !== undefined && a.selectedOptionId !== null) ||
-        (a && a.optionKey !== undefined && a.optionKey !== null)
-    ).length;
+    return Object.values(answers).filter(hasAnswer).length;
   }, [answers]);
 
   const overallPercent = Math.min(100, Math.round((totalAnsweredCount / totalQuestionsCount) * 100));
@@ -202,12 +222,7 @@ export default function AssessmentTestPage() {
     sections.forEach((sec, sIdx) => {
       if (!isAptitudeSection(sec, sIdx)) return;
       (Array.isArray(sec.questions) ? sec.questions : []).forEach((q) => {
-        const a = answers[q.id];
-        const answered =
-          (a?.likertValue !== undefined && a?.likertValue !== null) ||
-          (a?.selectedOptionId !== undefined && a?.selectedOptionId !== null) ||
-          (a?.optionKey !== undefined && a?.optionKey !== null);
-        if (!answered) count += 1;
+        if (!hasAnswer(answers[q.id])) count += 1;
       });
     });
     return count;
@@ -219,12 +234,7 @@ export default function AssessmentTestPage() {
     return sections.map((sec, idx) => {
       const qList = Array.isArray(sec.questions) ? sec.questions : [];
       const totalInSec = qList.length;
-      const answeredInSec = qList.filter(
-        (q) =>
-          (answers[q.id]?.likertValue !== undefined && answers[q.id]?.likertValue !== null) ||
-          (answers[q.id]?.selectedOptionId !== undefined && answers[q.id]?.selectedOptionId !== null) ||
-          (answers[q.id]?.optionKey !== undefined && answers[q.id]?.optionKey !== null)
-      ).length;
+      const answeredInSec = qList.filter((q) => hasAnswer(answers[q.id])).length;
       const isComplete = totalInSec > 0 && answeredInSec === totalInSec;
       return {
         index: idx,
@@ -237,7 +247,7 @@ export default function AssessmentTestPage() {
   }, [sections, answers]);
 
   // Auto-save handler for individual question
-  function handleSelectAnswer(questionId, { likertValue, selectedOptionId, optionKey }) {
+  function handleSelectAnswer(questionId, { likertValue, selectedOptionId, optionKey, dontKnow }) {
     // if (isAptitudeSection(activeSection, currentSectionIndex) && aptitudeExpired) return;
     setSaveStatus("saving");
 
@@ -247,6 +257,7 @@ export default function AssessmentTestPage() {
         ...(likertValue !== undefined ? { likertValue } : {}),
         ...(selectedOptionId !== undefined ? { selectedOptionId } : {}),
         ...(optionKey !== undefined ? { optionKey } : {}),
+        ...(dontKnow ? { dontKnow: true } : {}),
       },
     };
     setAnswers(updatedAnswers);
@@ -257,6 +268,7 @@ export default function AssessmentTestPage() {
       likertValue,
       selectedOptionId,
       optionKey,
+      dontKnow: Boolean(dontKnow),
     };
 
     if (saveTimeoutRef.current) {
@@ -284,12 +296,7 @@ export default function AssessmentTestPage() {
       } else {
         await saveBatchAttemptAnswers(
           attemptId,
-          entries.map((entry) => ({
-            questionId: entry.questionId,
-            ...(entry.likertValue !== undefined && entry.likertValue !== null ? { likertValue: entry.likertValue } : {}),
-            ...(entry.selectedOptionId !== undefined && entry.selectedOptionId !== null ? { selectedOptionId: entry.selectedOptionId } : {}),
-            ...(entry.optionKey !== undefined && entry.optionKey !== null ? { optionKey: entry.optionKey } : {}),
-          }))
+          entries.map((entry) => toSavePayload(entry.questionId, entry))
         );
       }
       if (Object.keys(pendingSavesRef.current).length === 0) setSaveStatus("saved");
@@ -343,12 +350,7 @@ export default function AssessmentTestPage() {
     if (newIndex < 0 || newIndex >= sections.length) return;
 
     // Batch save answers in background on section navigation
-    const batchList = Object.entries(answers).map(([qId, ans]) => ({
-      questionId: qId,
-      ...(ans.likertValue !== undefined && ans.likertValue !== null ? { likertValue: ans.likertValue } : {}),
-      ...(ans.selectedOptionId !== undefined && ans.selectedOptionId !== null ? { selectedOptionId: ans.selectedOptionId } : {}),
-      ...(ans.optionKey !== undefined && ans.optionKey !== null ? { optionKey: ans.optionKey } : {}),
-    }));
+    const batchList = Object.entries(answers).map(([qId, ans]) => toSavePayload(qId, ans));
 
     if (batchList.length > 0) {
       const included = { ...pendingSavesRef.current };
@@ -377,11 +379,7 @@ export default function AssessmentTestPage() {
       if (isAptitudeSection(sec, sIdx)) return;
       const qList = Array.isArray(sec.questions) ? sec.questions : [];
       qList.forEach((q, qIdx) => {
-        const isAnswered =
-          (answers[q.id]?.likertValue !== undefined && answers[q.id]?.likertValue !== null) ||
-          (answers[q.id]?.selectedOptionId !== undefined && answers[q.id]?.selectedOptionId !== null) ||
-          (answers[q.id]?.optionKey !== undefined && answers[q.id]?.optionKey !== null);
-        if (!isAnswered) {
+        if (!hasAnswer(answers[q.id])) {
           list.push({
             sectionIndex: sIdx,
             sectionTitle: sec.title || ASSESSMENT_DOMAINS[sIdx]?.title || `Section ${sIdx + 1}`,
@@ -403,12 +401,7 @@ export default function AssessmentTestPage() {
 
     try {
       setSubmitStepText(`Saving all ${totalQuestionsCount} responses...`);
-      const batchList = Object.entries(answers).map(([qId, ans]) => ({
-        questionId: qId,
-        ...(ans.likertValue !== undefined && ans.likertValue !== null ? { likertValue: ans.likertValue } : {}),
-        ...(ans.selectedOptionId !== undefined && ans.selectedOptionId !== null ? { selectedOptionId: ans.selectedOptionId } : {}),
-        ...(ans.optionKey !== undefined && ans.optionKey !== null ? { optionKey: ans.optionKey } : {}),
-      }));
+      const batchList = Object.entries(answers).map(([qId, ans]) => toSavePayload(qId, ans));
       if (saveTimeoutRef.current) {
         clearTimeout(saveTimeoutRef.current);
         saveTimeoutRef.current = null;
@@ -674,10 +667,7 @@ const aptitudeTimerLabel = `${String(Math.floor(aptitudeTimeLeft / 60)).padStart
                 ? PROFILING_SP_OPTIONS
                 : [];
 
-            const isAnswered =
-              (currentAnswer.likertValue !== undefined && currentAnswer.likertValue !== null) ||
-              (currentAnswer.selectedOptionId !== undefined && currentAnswer.selectedOptionId !== null) ||
-              (currentAnswer.optionKey !== undefined && currentAnswer.optionKey !== null);
+            const isAnswered = hasAnswer(currentAnswer);
 
             return (
               <div
@@ -801,13 +791,17 @@ const aptitudeTimerLabel = `${String(Math.floor(aptitudeTimeLeft / 60)).padStart
                     </div>
                   ) : (
                     /* Standard MCQ 4-Option Component (Aptitude) */
+                    <>
                     <div className="grid gap-2.5 sm:grid-cols-2">
                       {questionOptions.map((opt, optIndex) => {
                         const optionLetter = String.fromCharCode(65 + optIndex);
+                        // DB options have no `key`; without the guard, undefined === undefined
+                        // would mark every option of an unanswered question as selected.
                         const isSelected =
-                          currentAnswer.selectedOptionId === opt.id ||
-                          currentAnswer.selectedOptionId === opt.key ||
-                          currentAnswer.optionKey === optionLetter;
+                          !currentAnswer.dontKnow &&
+                          (currentAnswer.selectedOptionId === opt.id ||
+                            (opt.key != null && currentAnswer.selectedOptionId === opt.key) ||
+                            currentAnswer.optionKey === optionLetter);
 
                         const optionImage =
                           opt.image ||
@@ -860,6 +854,21 @@ const aptitudeTimerLabel = `${String(Math.floor(aptitudeTimeLeft / 60)).padStart
                         );
                       })}
                     </div>
+                    {isAptitudeActive && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectAnswer(question.id, DONT_KNOW_ANSWER)}
+                        className={`mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed p-3 text-sm font-semibold transition-all ${
+                          currentAnswer.dontKnow
+                            ? "border-amber-500 bg-amber-50 text-amber-900 ring-2 ring-amber-300"
+                            : "border-slate-300 bg-white text-slate-600 hover:border-amber-400 hover:bg-amber-50/40"
+                        }`}
+                      >
+                        {currentAnswer.dontKnow ? <CheckOutlined /> : <QuestionCircleOutlined />}
+                        I Don't Know
+                      </button>
+                    )}
+                    </>
                   )}
                 </div>
               </div>
