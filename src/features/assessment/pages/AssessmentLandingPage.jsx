@@ -72,10 +72,11 @@ export default function AssessmentLandingPage() {
         attemptsRes.status === "fulfilled" && Array.isArray(attemptsRes.value)
           ? attemptsRes.value
           : [];
-      setMyAttempts(attempts);
-
-      // Incomplete attempts are retained in history, but a fresh start creates
-      // a new attempt instead of resuming abandoned answers.
+      // History lists COMPLETED tests only (each has a report). Unfinished attempts are never resumed
+      // (a fresh start creates a new attempt), so they are hidden instead of showing "In Progress / Abandoned".
+      setMyAttempts(
+        attempts.filter((a) => a.status === "completed" || a.status === "COMPLETED" || a.isCompleted === true)
+      );
 
       // Find latest completed attempt
       const completed = attempts.filter(
@@ -503,7 +504,7 @@ export default function AssessmentLandingPage() {
           ) : myAttempts.length === 0 ? (
             <div className="py-10 text-center">
               <Empty
-                description="No past assessment attempts yet. Start your evaluation to generate your Career Compass Report."
+                description="No completed assessments yet. Complete the test to generate your Career Compass Report."
               />
               <Button
                 type="primary"
