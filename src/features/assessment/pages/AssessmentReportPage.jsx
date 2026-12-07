@@ -522,19 +522,11 @@ const goalOrientationSummary = Math.abs(longPct - shortPct) <= 10 ? "Balanced Pl
     return acc;
   }, {});
 
+  // Returns null when not found, so the lookup by name below still runs when the code is unknown.
   const getClusterMeta = (codeOrName) => {
-    if (!codeOrName) return {};
+    if (!codeOrName) return null;
     const key = String(codeOrName).trim().toUpperCase();
-    return (
-      clusterMap[key] ||
-      (CLUSTERS || []).find(
-        (c) =>
-          c.cluster_id?.toUpperCase() === key ||
-          c.name?.toUpperCase() === key ||
-          c.mastersheet_name?.toUpperCase() === key
-      ) ||
-      {}
-    );
+    return clusterMap[key] || null;
   };
 
   const mapClusterItem = (item, idx, defaultFallback) => {

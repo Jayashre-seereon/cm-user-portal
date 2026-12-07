@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Button, Card, Col, List, Row, Tag, Spin, message } from "antd";
 import { CheckOutlined, CloseOutlined, RedoOutlined, RocketOutlined } from "@ant-design/icons";
 import { useSearchParams } from "react-router-dom";
-import { getPlans, createOrder, verifyPayment } from "../../../api/subscriptionApi";
+import { getPlans, createOrder, confirmSubscriptionPayment } from "../../../api/subscriptionApi";
 import { getAssessmentAccessStatus } from "../../../api/psychometricAssessmentApi";
 import { getSubscriptions } from "../../../api/profile";
 import { ModuleScreen, PageHero } from "../../../components/ui";
@@ -115,8 +115,19 @@ export default function SubscriptionPage() {
         description: `${planObj?.name || "Plan"} Subscription`,
         handler: async function (response) {
           try {
-            message.loading({ content: "Verifying payment...", key: "payment-verify" });
-            await verifyPayment({ planId, ...response });
+            message.loading({ content: "Verifying payment...", key: "payment-verify", duration: 0 });
+            const result = await confirmSubscriptionPayment({ planId, ...response });
+
+            if (result === "pending") {
+              // Paid, but not confirmed yet: Razorpay's webhook activates the plan on the server shortly.
+              message.warning({
+                content: `Payment received. Your plan will be activated automatically in a few minutes, please do not pay again. If it is not active in 30 minutes, contact support with payment id ${response?.razorpay_payment_id || "(unavailable)"}.`,
+                key: "payment-verify",
+                duration: 12,
+              });
+              return;
+            }
+
             message.success({ content: "Payment successful! Your subscription & assessment attempt are unlocked.", key: "payment-verify" });
 
             if (typeof refreshUserData === "function") {
@@ -129,11 +140,11 @@ export default function SubscriptionPage() {
               { replace: true }
             );
           } catch (vErr) {
-            console.error("Payment verification error:", vErr);
-            message.error({
-              content: `Payment received but your plan could not be activated. Please refresh, or contact support with payment id ${response?.razorpay_payment_id || "(unavailable)"}.`,
+            console.error("Payment confirmation error:", vErr);
+            message.warning({
+              content: `Payment received. Your plan will be activated automatically in a few minutes, please do not pay again. If it is not active in 30 minutes, contact support with payment id ${response?.razorpay_payment_id || "(unavailable)"}.`,
               key: "payment-verify",
-              duration: 10,
+              duration: 12,
             });
           } finally {
             setProcessingPlanId(null);

@@ -66,14 +66,16 @@ export async function getAttemptStatus(attemptId) {
  * POST /api/psychometric-assessment/assessment/attempt/:attemptId/answer
  * Payload: { questionId, likertValue?, selectedOptionId?, optionKey? }
  */
-export async function saveAttemptAnswer(attemptId, { questionId, likertValue, selectedOptionId, optionKey }) {
+export async function saveAttemptAnswer(attemptId, { questionId, likertValue, selectedOptionId, optionKey, dontKnow }) {
   if (!attemptId) throw new Error("Attempt ID is required");
-  const payload = {
-    questionId,
-    ...(likertValue !== undefined && likertValue !== null ? { likertValue: Number(likertValue) } : {}),
-    ...(selectedOptionId !== undefined && selectedOptionId !== null ? { selectedOptionId } : {}),
-    ...(optionKey !== undefined && optionKey !== null ? { optionKey } : {}),
-  };
+  const payload = dontKnow
+    ? { questionId, dontKnow: true }
+    : {
+        questionId,
+        ...(likertValue !== undefined && likertValue !== null ? { likertValue: Number(likertValue) } : {}),
+        ...(selectedOptionId !== undefined && selectedOptionId !== null ? { selectedOptionId } : {}),
+        ...(optionKey !== undefined && optionKey !== null ? { optionKey } : {}),
+      };
   const response = await api.post(`/psychometric-assessment/assessment/attempt/${attemptId}/answer`, payload);
   return extractData(response);
 }
