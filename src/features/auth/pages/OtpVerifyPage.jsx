@@ -6,6 +6,7 @@ import { getApiErrorMessage, sendOtp, verifyOtp } from "../../../api/authApi";
 import { useAppState } from "../../../state/AppStateContext";
 import { useAuthStore } from "../../../store/authStore";
 import { formatOtpMobile, mapApiUserToProfile } from "../../../utils/auth";
+import { AccountPickerModal } from "../components/AccountPickerModal";
 import { AuthShell } from "../components/AuthShell";
 import { authPrimaryButtonStyle } from "../components/authShared";
 
@@ -30,6 +31,29 @@ export default function OtpVerifyPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [visibleDevOtp, setVisibleDevOtp] = useState(initialDevOtp || "");
+  // Set when this mobile number belongs to several accounts: { accounts, selectionToken }.
+  const [accountChoice, setAccountChoice] = useState(null);
+
+  function finishLogin(response) {
+    const profileIncomplete = Boolean(response?.profileIncomplete);
+
+    setAuthSession({
+      accessToken: response.accessToken || "",
+      refreshToken: response.refreshToken || "",
+      user: response.user || null,
+      // Lets the navbar "Switch account" move between the accounts offered at this login.
+      switchToken: response.switchToken || "",
+    });
+
+    const profile = mapApiUserToProfile(response.user);
+    if (profile) {
+      saveUserProfile(profile);
+    }
+
+    setProfileIncomplete(profileIncomplete);
+    clearAuthFlow();
+    navigate(next, { replace: true });
+  }
 
   async function handleVerifyOtp() {
     if (otp.length !== 6) {
@@ -43,22 +67,11 @@ export default function OtpVerifyPage() {
       const response = await verifyOtp(mobileNumber, otp, flowType);
 
       if (flowType === "login") {
-        const profileIncomplete = Boolean(response?.profileIncomplete);
-
-        setAuthSession({
-          accessToken: response.accessToken || "",
-          refreshToken: response.refreshToken || "",
-          user: response.user || null,
-        });
-
-        const profile = mapApiUserToProfile(response.user);
-        if (profile) {
-          saveUserProfile(profile);
+        if (response?.multipleAccounts) {
+          setAccountChoice(response);
+          return;
         }
-
-        setProfileIncomplete(profileIncomplete);
-        clearAuthFlow();
-        navigate(next, { replace: true });
+        finishLogin(response);
         return;
       }
 
@@ -142,6 +155,15 @@ export default function OtpVerifyPage() {
           {isResending ? "Resending OTP..." : "Resend OTP"}
         </Button>
         {status ? <Alert type={status.type} title={status.message} style={{ borderRadius: "10px", width: "100%" }} /> : null}
+
+        <AccountPickerModal
+          choice={accountChoice}
+          onCancel={() => setAccountChoice(null)}
+          onLoggedIn={(response) => {
+            setAccountChoice(null);
+            finishLogin(response);
+          }}
+        />
       </Space>
     </AuthShell>
   );

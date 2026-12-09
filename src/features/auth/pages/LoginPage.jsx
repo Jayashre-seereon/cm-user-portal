@@ -6,6 +6,7 @@ import { getApiErrorMessage, loginWithPassword, sendOtp } from "../../../api/aut
 import { useAppState } from "../../../state/AppStateContext";
 import { useAuthStore } from "../../../store/authStore";
 import { formatOtpMobile, isValidEmail, isValidMobileNumber, mapApiUserToProfile, normalizeMobile } from "../../../utils/auth";
+import { AccountPickerModal } from "../components/AccountPickerModal";
 import { AuthShell } from "../components/AuthShell";
 import { authPrimaryButtonStyle } from "../components/authShared";
 
@@ -29,9 +30,13 @@ export default function LoginPage() {
   const [isSendingOtp, setIsSendingOtp] = useState(false);
   const [isSubmittingEmail, setIsSubmittingEmail] = useState(false);
   const [values, setValues] = useState({ mobile: "", email: "", password: "" });
+  // Set when the email / mobile belongs to several accounts: { accounts, selectionToken }.
+  const [accountChoice, setAccountChoice] = useState(null);
+  // The password login box accepts an email address OR a 10 digit mobile number.
+  const isValidLoginId = (value) => isValidEmail(value) || isValidMobileNumber(value);
   const mobileError = values.mobile && !isValidMobileNumber(values.mobile) ? "Enter a valid 10 digit mobile number." : "";
-  const emailError = isExistingUser && mode === "email" && values.email && !isValidEmail(values.email)
-    ? "Enter a valid email address."
+  const emailError = isExistingUser && mode === "email" && values.email && !isValidLoginId(values.email)
+    ? "Enter a valid email address or 10 digit mobile number."
     : "";
   const passwordError = "";
 
@@ -47,6 +52,8 @@ export default function LoginPage() {
       accessToken: response.accessToken || "",
       refreshToken: response.refreshToken || "",
       user: response.user || null,
+      // Lets the navbar "Switch account" move between the accounts offered at this login.
+      switchToken: response.switchToken || "",
     });
 
     const profile = mapApiUserToProfile(response.user);
@@ -111,8 +118,8 @@ export default function LoginPage() {
   }
 
   async function handleEmailLogin() {
-    if (!isValidEmail(values.email)) {
-      setStatus({ type: "error", message: "Enter a valid email address." });
+    if (!isValidLoginId(values.email)) {
+      setStatus({ type: "error", message: "Enter a valid email address or 10 digit mobile number." });
       return;
     }
 
@@ -124,12 +131,18 @@ export default function LoginPage() {
     try {
       setIsSubmittingEmail(true);
       setStatus(null);
-      const response = await loginWithPassword(values.email.trim(), values.password);
+      // Send a mobile number as plain 10 digits so spaces / +91 typed by the user do not matter.
+      const loginId = isValidEmail(values.email) ? values.email.trim() : normalizeMobile(values.email);
+      const response = await loginWithPassword(loginId, values.password);
+      if (response?.multipleAccounts) {
+        setAccountChoice(response);
+        return;
+      }
       completeLogin(response);
     } catch (error) {
       setStatus({
         type: "error",
-        message: getApiErrorMessage(error, "Failed to login with email and password."),
+        message: getApiErrorMessage(error, "Failed to login. Check your email / mobile and password."),
       });
     } finally {
       setIsSubmittingEmail(false);
@@ -167,7 +180,7 @@ export default function LoginPage() {
                 boxShadow: mode === item ? "0 2px 8px rgba(154,33,25,0.25)" : "none",
               }}
             >
-              {item === "mobile" ? "Mobile OTP" : "Email"}
+              {item === "mobile" ? "Mobile OTP" : "Email/Password"}
             </button>
           ))}
         </div>
@@ -202,7 +215,7 @@ export default function LoginPage() {
 
         {mode === "email" && isExistingUser ? (
           <Form layout="vertical" className="cm-form-label">
-            <Form.Item label="Email Address">
+            <Form.Item label="Email or Mobile Number">
               <Input
                 className="cm-input-field"
                 prefix={<MailOutlined style={{ color: "#9a2119" }} />}
@@ -210,7 +223,7 @@ export default function LoginPage() {
                 onChange={(event) => update("email", event.target.value)}
                 size="large"
                 style={{ borderRadius: "10px" }}
-                autoComplete="email"
+                autoComplete="username"
               />
               {emailError ? <div style={{ marginTop: "6px", fontSize: "12px", color: "#c62828" }}>{emailError}</div> : null}
             </Form.Item>
@@ -231,11 +244,11 @@ export default function LoginPage() {
               type="primary"
               block
               size="large"
-              disabled={!isValidEmail(values.email) || !values.password || isSubmittingEmail}
+              disabled={!isValidLoginId(values.email) || !values.password || isSubmittingEmail}
               onClick={handleEmailLogin}
               style={{ ...authPrimaryButtonStyle, width: "100%" }}
             >
-              {isSubmittingEmail ? "Logging in..." : "Login with Email"}
+              {isSubmittingEmail ? "Logging in..." : "Login"}
             </Button>
             <div style={{ marginTop: "10px" }}>
               <Link to="/forgot-password" style={{ fontSize: "13px", fontWeight: "700", color: "#9a2119" }}>
@@ -246,6 +259,15 @@ export default function LoginPage() {
         ) : null}
 
         {status ? <Alert type={status.type} title={status.message} style={{ borderRadius: "10px" }} /> : null}
+
+        <AccountPickerModal
+          choice={accountChoice}
+          onCancel={() => setAccountChoice(null)}
+          onLoggedIn={(response) => {
+            setAccountChoice(null);
+            completeLogin(response);
+          }}
+        />
 
         <div style={{ textAlign: "center", fontSize: "13px", paddingTop: "4px" }}>
           <div style={{ marginBottom: "6px" }}>

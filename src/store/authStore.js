@@ -35,6 +35,8 @@ export const useAuthStore = create(
       accessToken: "",
       refreshToken: "",
       user: null,
+      // Signed list of the accounts offered at login (same email / mobile), for "Switch account".
+      switchToken: "",
 
       setSignupForm: (data) =>
         set((state) => ({
@@ -56,7 +58,7 @@ export const useAuthStore = create(
 
       setTempToken: (tempToken) => set(() => ({ tempToken })),
 
-      setAuthSession: ({ accessToken = "", refreshToken = "", user = null }) =>
+      setAuthSession: ({ accessToken = "", refreshToken = "", user = null, switchToken = "" }) =>
         set((state) => {
           // A different account is signing in: remove the previous user's cached
           // assessment answers, bookings and profile so nothing leaks across users.
@@ -85,6 +87,7 @@ export const useAuthStore = create(
             refreshToken: COOKIE_MODE ? "" : refreshToken,
             user,
             tempToken: "",
+            switchToken: switchToken || "",
           };
         }),
 
@@ -97,6 +100,8 @@ export const useAuthStore = create(
         })),
 
       setUser: (user) => set(() => ({ user })),
+
+      setSwitchToken: (switchToken) => set(() => ({ switchToken: switchToken || "" })),
 
       clearAuthFlow: () =>
         set(() => ({
@@ -132,6 +137,7 @@ export const useAuthStore = create(
           accessToken: "",
           refreshToken: "",
           user: null,
+          switchToken: "",
         }));
       },
     }),
@@ -153,6 +159,7 @@ export const useAuthStore = create(
         accessToken: state.accessToken,
         refreshToken: state.refreshToken,
         user: state.user,
+        switchToken: state.switchToken,
       }),
     }
   )

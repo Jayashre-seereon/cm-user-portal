@@ -20,10 +20,22 @@ export async function verifyOtp(mobile, code, type = "signup") {
   return response.data;
 }
 
+// `email` may be an email address OR a mobile number.
 export async function loginWithPassword(email, password) {
   const response = await api.post("/auth/login/password", {
     email,
     password,
+  });
+
+  return response.data;
+}
+
+// When a login matches several accounts (shared email / mobile), the response
+// has { multipleAccounts: true, accounts, selectionToken }; this opens the chosen one.
+export async function selectAccount(selectionToken, userId) {
+  const response = await api.post("/auth/select-account", {
+    selectionToken,
+    userId,
   });
 
   return response.data;
@@ -64,6 +76,22 @@ export async function signupUser(payload, tempToken) {
     },
   });
 
+  return response.data;
+}
+
+// Navbar "Switch account": the accounts this session may switch between (offered at login).
+export async function getSwitchAccounts(switchToken) {
+  const response = await api.post("/auth/switch-accounts", { switchToken });
+  return response.data;
+}
+
+// Open another of those accounts. The old session is ended on the server (like logout).
+export async function switchAccount(switchToken, userId) {
+  const response = await api.post("/auth/switch-account", {
+    switchToken,
+    userId,
+    refreshToken: useAuthStore.getState().refreshToken || undefined,
+  });
   return response.data;
 }
 
