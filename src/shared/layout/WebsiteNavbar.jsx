@@ -57,7 +57,6 @@ export default function WebsiteNavbar() {
   const [lockedModule, setLockedModule] = useState(null);
   const { unreadNotificationsCount, userProfile, logout, notifications, dashboardData, markNotificationsAsRead, saveUserProfile, setProfileIncomplete } = useAppState();
   const authUser = useAuthStore((state) => state.user);
-  const switchToken = useAuthStore((state) => state.switchToken);
   const [switchChoice, setSwitchChoice] = useState(null);
   const [loadingSwitch, setLoadingSwitch] = useState(false);
   const previewNotifications = (notifications || []).slice(0, 3);
@@ -72,14 +71,17 @@ export default function WebsiteNavbar() {
   const profileMenuItems = [
     { key: "profile", icon: <UserOutlined />, label: "Profile" },
     { key: "settings", icon: <SettingOutlined />, label: "Settings" },
-    // Only after a login that offered several accounts (same email / mobile).
-    ...(switchToken ? [{ key: "switch-account", icon: <SwapOutlined />, label: "Switch account" }] : []),
+    { key: "switch-account", icon: <SwapOutlined />, label: "Switch account" },
     { key: "logout", icon: <LogoutOutlined />, label: "Logout", danger: true },
   ];
 
   // "Switch account": the same accounts as the login popup; picking one opens it.
   async function openSwitchAccount() {
     if (loadingSwitch) return;
+    if (!useAuthStore.getState().switchToken) {
+      message.info({ content: "Switch account works when your email or mobile number is used by more than one account. Log out and log in again with that email / mobile (or Mobile OTP) to see all your accounts here.", duration: 6 });
+      return;
+    }
     try {
       setLoadingSwitch(true);
       const response = await getSwitchAccounts(useAuthStore.getState().switchToken);
@@ -301,9 +303,8 @@ export default function WebsiteNavbar() {
               <SearchOutlined className="text-[14px]" />
             </button>
 
-            {/* Switch account: only after a login that offered several accounts (same email / mobile). */}
-            {switchToken ? (
-              <Button
+            {/* Switch account: always shown; without other accounts from this login it explains how to get them. */}
+            <Button
                 onClick={openSwitchAccount}
                 loading={loadingSwitch}
                 icon={<SwapOutlined />}
@@ -312,7 +313,6 @@ export default function WebsiteNavbar() {
               >
                 <span className="hidden md:inline">Switch account</span>
               </Button>
-            ) : null}
 
             <Popover
               trigger="click"
