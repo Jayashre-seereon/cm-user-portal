@@ -215,7 +215,7 @@ export default function LoginPage() {
 
         {mode === "email" && isExistingUser ? (
           <Form layout="vertical" className="cm-form-label">
-            <Form.Item label="Email or Mobile Number">
+            <Form.Item label="Email/Password">
               <Input
                 className="cm-input-field"
                 prefix={<MailOutlined style={{ color: "#9a2119" }} />}
