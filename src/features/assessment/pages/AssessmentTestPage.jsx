@@ -44,7 +44,9 @@ import {
   getDomainMeta,
 } from "../data/assessmentConstants";
 
-const APTITUDE_TIME_LIMIT_SECONDS = 30 * 60;
+const APTITUDE_TIME_LIMIT_SECONDS = 40 * 60;
+// The timer turns red in the last 5 minutes.
+const APTITUDE_WARNING_SECONDS = 5 * 60;
 
 function isAptitudeSection(section, index) {
   const key = String(section?.code || section?.id || section?.key || section?.domain || "").toLowerCase();
@@ -175,7 +177,7 @@ export default function AssessmentTestPage() {
     }
   }
 
-  // Temporarily disabled: 30-minute aptitude timer.
+  // Aptitude timer (APTITUDE_TIME_LIMIT_SECONDS). Shown as a guide; not enforced for now.
   useEffect(() => {
     if (loading || !sections.some((section, index) => isAptitudeSection(section, index))) return;
     let startedAt = Number(window.localStorage.getItem(aptitudeTimerKey));
@@ -580,7 +582,7 @@ const aptitudeTimerLabel = `${String(Math.floor(aptitudeTimeLeft / 60)).padStart
               </div>
               {/* Temporarily disabled: aptitude countdown badge. */}
               {isAptitudeActive && aptitudeStarted && (
-                <Tag color={aptitudeTimeLeft <= 300 ? "red" : "cyan"} className="m-0 rounded-lg font-bold tabular-nums">
+                <Tag color={aptitudeTimeLeft <= APTITUDE_WARNING_SECONDS ? "red" : "cyan"} className="m-0 rounded-lg font-bold tabular-nums">
                   <ClockCircleOutlined className="mr-1" /> {aptitudeExpired ? "Time expired" : aptitudeTimerLabel}
                 </Tag>
               )}

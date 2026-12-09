@@ -15,19 +15,21 @@ import {
   ReadOutlined,
   SearchOutlined,
   SettingOutlined,
+  SwapOutlined,
   TeamOutlined,
   TrophyOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { Avatar, Badge, Button, Divider, Drawer, Dropdown, Popover, Space, Typography } from "antd";
+import { Avatar, Badge, Button, Divider, Drawer, Dropdown, Popover, Space, Typography, message } from "antd";
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { logoutUser } from "../../api/authApi";
+import { getApiErrorMessage, getSwitchAccounts, logoutUser, switchAccount } from "../../api/authApi";
+import { AccountPickerModal } from "../../features/auth/components/AccountPickerModal";
 import { checkModuleAccess } from "../../api/moduleAccessApi";
 import { UnlockRedirectModal } from "../../features/portal/components/portalPageShared";
 import { useAppState } from "../../state/AppStateContext";
 import { buildDashboardModules } from "../../utils/dashboard";
-import { getDisplayName } from "../../utils/auth";
+import { getDisplayName, mapApiUserToProfile } from "../../utils/auth";
 import { useAuthStore } from "../../store/authStore";
 import BrandMark from "../branding/BrandMark";
 import GlobalSearchBar from "./GlobalSearchBar";
@@ -53,8 +55,10 @@ export default function WebsiteNavbar() {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [lockedModule, setLockedModule] = useState(null);
-  const { unreadNotificationsCount, userProfile, logout, notifications, dashboardData, markNotificationsAsRead } = useAppState();
+  const { unreadNotificationsCount, userProfile, logout, notifications, dashboardData, markNotificationsAsRead, saveUserProfile, setProfileIncomplete } = useAppState();
   const authUser = useAuthStore((state) => state.user);
+  const [switchChoice, setSwitchChoice] = useState(null);
+  const [loadingSwitch, setLoadingSwitch] = useState(false);
   const previewNotifications = (notifications || []).slice(0, 3);
 
   const moduleMenu = {
@@ -67,8 +71,50 @@ export default function WebsiteNavbar() {
   const profileMenuItems = [
     { key: "profile", icon: <UserOutlined />, label: "Profile" },
     { key: "settings", icon: <SettingOutlined />, label: "Settings" },
+    { key: "switch-account", icon: <SwapOutlined />, label: "Switch account" },
     { key: "logout", icon: <LogoutOutlined />, label: "Logout", danger: true },
   ];
+
+  // "Switch account": the same accounts as the login popup; picking one opens it.
+  async function openSwitchAccount() {
+    if (loadingSwitch) return;
+    if (!useAuthStore.getState().switchToken) {
+      message.info({ content: "Switch account works when your email or mobile number is used by more than one account. Log out and log in again with that email / mobile (or Mobile OTP) to see all your accounts here.", duration: 6 });
+      return;
+    }
+    try {
+      setLoadingSwitch(true);
+      const response = await getSwitchAccounts(useAuthStore.getState().switchToken);
+      const accounts = response?.accounts || [];
+      if (!accounts.some((account) => !account.current)) {
+        message.info("There is no other account to switch to.");
+        return;
+      }
+      setSwitchChoice({ accounts });
+    } catch (error) {
+      message.error(getApiErrorMessage(error, "Could not load your accounts."));
+      // Switching expired (or the other accounts changed password): hide the option until next login.
+      if (error?.response?.status === 400) useAuthStore.getState().setSwitchToken("");
+    } finally {
+      setLoadingSwitch(false);
+    }
+  }
+
+  // Same steps as a login: the new account's session, profile and dashboard.
+  function finishSwitch(response) {
+    setSwitchChoice(null);
+    useAuthStore.getState().setAuthSession({
+      accessToken: response.accessToken || "",
+      refreshToken: response.refreshToken || "",
+      user: response.user || null,
+      switchToken: response.switchToken || "",
+    });
+    const profile = mapApiUserToProfile(response.user);
+    if (profile) saveUserProfile(profile);
+    setProfileIncomplete(Boolean(response?.profileIncomplete));
+    navigate("/app/dashboard", { replace: true });
+    message.success(`Switched to ${getDisplayName(profile, response.user)}`);
+  }
 
   async function handleMobileMenuClick(key) {
     setMobileMenuOpen(false);
@@ -76,6 +122,7 @@ export default function WebsiteNavbar() {
     else if (key.startsWith("/app/")) await handleModuleNavClick(key);
     else if (key === "profile") navigate("/app/profile");
     else if (key === "settings") navigate("/app/settings");
+    else if (key === "switch-account") openSwitchAccount();
     else if (key === "logout") {
       try {
         await logoutUser();
@@ -256,6 +303,17 @@ export default function WebsiteNavbar() {
               <SearchOutlined className="text-[14px]" />
             </button>
 
+            {/* Switch account: always shown; without other accounts from this login it explains how to get them. */}
+            <Button
+                onClick={openSwitchAccount}
+                loading={loadingSwitch}
+                icon={<SwapOutlined />}
+                title="Switch account"
+                className="!flex !h-7 !items-center !justify-center !gap-1 !rounded-lg !border-[#9a2119] !bg-[#faf4f2] !px-2 !text-[12px] !font-semibold !text-[#9a2119] hover:!border-[#d8b4ad] hover:!text-brand sm:!h-8"
+              >
+                <span className="hidden md:inline">Switch account</span>
+              </Button>
+
             <Popover
               trigger="click"
               placement="bottomRight"
@@ -280,6 +338,7 @@ export default function WebsiteNavbar() {
                 onClick: async ({ key }) => {
                   if (key === "profile") navigate("/app/profile");
                   if (key === "settings") navigate("/app/settings");
+                  if (key === "switch-account") openSwitchAccount();
                   if (key === "logout") {
                     try {
                       await logoutUser();
@@ -346,6 +405,15 @@ export default function WebsiteNavbar() {
           ))}
         </div>
       </Drawer>
+
+      <AccountPickerModal
+        choice={switchChoice}
+        title="Switch account"
+        description="Choose the account you want to use. You don't need to log in again."
+        onSelect={(account) => switchAccount(useAuthStore.getState().switchToken, account.id)}
+        onLoggedIn={finishSwitch}
+        onCancel={() => setSwitchChoice(null)}
+      />
 
       <UnlockRedirectModal
         open={!!lockedModule}

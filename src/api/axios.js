@@ -75,6 +75,7 @@ function isPublicAuthRoute(requestUrl) {
     requestUrl.includes("/auth/login/password") ||
     requestUrl.includes("/auth/send-otp") ||
     requestUrl.includes("/auth/verify-otp") ||
+    requestUrl.includes("/auth/select-account") ||
     requestUrl.includes("/auth/refresh-token") ||
     requestUrl.includes("/auth/logout") ||
     requestUrl.includes("/user/signup") ||
