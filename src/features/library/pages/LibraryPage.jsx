@@ -614,47 +614,51 @@ function normalizeDetailItems(items, sourceItem) {
   return items.map((item, index) => normalizeDetailItem(item, index, sourceItem));
 }
 
-function LibraryBreadcrumb({
-  stream,
-  category,
-  secondCategory,
-  subCategory,
-  detail,
-  level,
-}) {
-  const parts = [];
-  if (stream) parts.push(stream);
-  if (category) parts.push(category);
-  if (secondCategory) parts.push(secondCategory);
-  if (subCategory && level === "details") parts.push(subCategory);
-  if (detail && level === "details") parts.push(detail);
+// The archive pages in order, from the stream list down to a career's details.
+const ARCHIVE_LEVEL_RANK = { streams: 0, categories: 1, secondcategory: 2, subcategory: 3, details: 4 };
+
+// crumbs: [{ label, onClick }] after "Career Archive". Every crumb but the last (the page shown)
+// is a link to its own page.
+function LibraryBreadcrumb({ crumbs, onOpenArchive }) {
+  const parts = crumbs.filter((crumb) => crumb?.label);
 
   // The opened item can be the same as its parent (a category with no detail records), which
   // repeated its name twice in a row.
   for (let i = parts.length - 1; i > 0; i -= 1) {
-    if (parts[i] === parts[i - 1]) parts.splice(i, 1);
+    if (parts[i].label === parts[i - 1].label) parts.splice(i, 1);
   }
 
   if (!parts.length) return null;
 
+  const linkClass =
+    "cursor-pointer border-0 bg-transparent p-0 text-xs text-muted transition-colors hover:text-brand hover:underline";
+
   return (
-    <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-      <span>Career Archive</span>
-      {parts.map((part, index) => (
-        <span key={`${part}-${index}`} className="flex items-center gap-1.5">
-          <RightOutlined className="text-[10px] opacity-40" />
-          <span
-            className={
-              index === parts.length - 1
-                ? "font-semibold text-brand"
-                : ""
-            }
-          >
-            {part}
+    <nav aria-label="Breadcrumb" className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+      <button type="button" onClick={onOpenArchive} className={linkClass}>
+        Career Archive
+      </button>
+      {parts.map((part, index) => {
+        const isCurrent = index === parts.length - 1;
+        return (
+          <span key={`${part.label}-${index}`} className="flex items-center gap-1.5">
+            <RightOutlined className="text-[10px] opacity-40" />
+            {isCurrent || !part.onClick ? (
+              <span
+                className={isCurrent ? "font-semibold text-brand" : ""}
+                aria-current={isCurrent ? "page" : undefined}
+              >
+                {part.label}
+              </span>
+            ) : (
+              <button type="button" onClick={part.onClick} className={linkClass}>
+                {part.label}
+              </button>
+            )}
           </span>
-        </span>
-      ))}
-    </div>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -1095,9 +1099,17 @@ const [indiaStates, setIndiaStates] = useState([]);
     // Keep selection and API updates within a level out of browser history.
     const replaceCurrentStep = previousSnapshot?.level === currentSnapshot.level;
     const writeState = replaceCurrentStep ? window.history.replaceState : window.history.pushState;
+    // The levels of this tab's archive entries up to this one, so a breadcrumb link can go back
+    // to its page (see openArchiveCrumb).
+    const previousTrail = Array.isArray(window.history.state?.careerArchiveTrail)
+      ? window.history.state.careerArchiveTrail
+      : [];
+    const trail = replaceCurrentStep
+      ? [...previousTrail.slice(0, -1), currentLevel]
+      : [...previousTrail, currentLevel];
     writeState.call(
       window.history,
-      { ...window.history.state, careerArchiveSnapshot: currentSnapshot },
+      { ...window.history.state, careerArchiveSnapshot: currentSnapshot, careerArchiveTrail: trail },
       "",
       window.location.href
     );
@@ -1122,7 +1134,7 @@ const [indiaStates, setIndiaStates] = useState([]);
       detailReturnLevel,
     };
     window.history.replaceState(
-      { ...window.history.state, careerArchiveSnapshot: initialSnapshot },
+      { ...window.history.state, careerArchiveSnapshot: initialSnapshot, careerArchiveTrail: [currentLevel] },
       "",
       window.location.href
     );
@@ -1699,7 +1711,11 @@ useEffect(() => {
         const nextType = data?.type;
         const items = Array.isArray(data?.data) ? data.data : [];
 
+        // A newly opened category starts with no subfield / specialization picked (one could be
+        // left from before, e.g. after a breadcrumb jump), so the breadcrumb shows only its path.
         if (nextType === "secondcategory") {
+          setSelectedSecondCategory(null);
+          setSelectedSubCategory(null);
           setSecondCategories(normalizeStepItems(items, "second"));
           setCurrentLevel("secondcategory");
           setDetailReturnLevel("categories");
@@ -1728,6 +1744,8 @@ useEffect(() => {
               detailItems = Array.isArray(detailData?.data) ? detailData.data : [];
             } catch (_err) { detailItems = []; }
           }
+          setSelectedSecondCategory(null);
+          setSelectedSubCategory(null);
           setSelectedDetailSource(item);
           setDetails(normalizeDetailItems(detailItems, item));
           setDetailReturnLevel("categories");
@@ -1735,6 +1753,8 @@ useEffect(() => {
           return;
         }
 
+        setSelectedSecondCategory(null);
+        setSelectedSubCategory(null);
         setSecondCategories([]);
         setCurrentLevel("secondcategory");
         return;
@@ -1762,6 +1782,7 @@ useEffect(() => {
         const items = Array.isArray(data?.data) ? data.data : [];
 
         if (nextType === "subcategory") {
+          setSelectedSubCategory(null);
           setSubCategories(normalizeStepItems(items, "sub"));
           setCurrentLevel("subcategory");
           setDetailReturnLevel("secondcategory");
@@ -1789,6 +1810,7 @@ useEffect(() => {
               detailItems = Array.isArray(detailData?.data) ? detailData.data : [];
             } catch (_err) { detailItems = []; }
           }
+          setSelectedSubCategory(null);
           setSelectedDetailSource(item);
           setDetails(normalizeDetailItems(detailItems, item));
           setDetailReturnLevel("secondcategory");
@@ -1921,6 +1943,40 @@ useEffect(() => {
     // detail show "Subscription required" after one Back, even for free categories.
     // What is free is decided per page by the server (preview session / accessTier).
     window.history.back();
+  }
+
+  // Breadcrumb link: open the page that crumb names (the list under it), the one its card opens.
+  function openArchiveCrumb(level, type, item) {
+    if (loading || level === currentLevel) return;
+
+    // Usual case: that page is an earlier step in this tab's history. Going back to it shows it
+    // as it was without new requests (or a new preview), and Back keeps working from there.
+    const trail = window.history.state?.careerArchiveTrail;
+    if (archiveHistoryReadyRef.current && Array.isArray(trail) && trail[trail.length - 1] === currentLevel) {
+      const index = trail.lastIndexOf(level);
+      const rank = ARCHIVE_LEVEL_RANK[level];
+      // Only a step every later step went deeper from is this page's parent.
+      if (index >= 0 && trail.slice(index + 1).every((step) => ARCHIVE_LEVEL_RANK[step] > rank)) {
+        window.history.go(index - (trail.length - 1));
+        return;
+      }
+    }
+
+    // Otherwise (e.g. opened from search) open it the way its card does.
+    if (level === "streams") {
+      setUnlockModalItem(null);
+      setError("");
+      setSelectedStream(null);
+      setSelectedCategory(null);
+      setSelectedSecondCategory(null);
+      setSelectedSubCategory(null);
+      setSelectedDetailSource(null);
+      setDetailReturnLevel("streams");
+      setCurrentLevel("streams");
+      return;
+    }
+    if (item?.id == null) return;
+    handleClick(type, item.id, item);
   }
 
   // function handleLockedCareerClick(item, type) {
@@ -2498,12 +2554,24 @@ className="inline-flex h-10 w-10 items-center justify-center rounded-full border
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0 flex-1">
           <LibraryBreadcrumb
-            stream={selectedStream?.name}
-            category={selectedCategory?.name}
-            secondCategory={selectedSecondCategory?.name}
-            subCategory={selectedSubCategory?.name}
-            detail={getDetailItemsLabel()}
-            level={currentLevel}
+            onOpenArchive={() => openArchiveCrumb("streams")}
+            crumbs={[
+              {
+                label: selectedStream?.name,
+                onClick: () => openArchiveCrumb("categories", "stream", selectedStream),
+              },
+              {
+                label: selectedCategory?.name,
+                onClick: () => openArchiveCrumb("secondcategory", "category", selectedCategory),
+              },
+              {
+                label: selectedSecondCategory?.name,
+                onClick: () => openArchiveCrumb("subcategory", "second", selectedSecondCategory),
+              },
+              ...(currentLevel === "details"
+                ? [{ label: selectedSubCategory?.name }, { label: getDetailItemsLabel() }]
+                : []),
+            ]}
           />
           {currentLevel !== "details" && (
             <>
