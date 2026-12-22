@@ -3,7 +3,6 @@ import {
   InstagramFilled, LinkedinFilled, YoutubeFilled,
   MailOutlined, PhoneOutlined, TeamOutlined,
 } from "@ant-design/icons";
-import { Link } from "react-router-dom";
 
 const socialLinks = [
   { Icon: YoutubeFilled,   label: "YouTube" , href: "https://www.youtube.com/@careermap2016" },
@@ -14,10 +13,18 @@ const socialLinks = [
 ];
 
 const contactItems = [
-  { Icon: MailOutlined,  label: "Email",  value: "connect@careermap.in" },
-  { Icon: PhoneOutlined, label: "Phone",  value: "+91 97768 08179, +91 94372 08179" },
+  { Icon: MailOutlined,  label: "Email",  links: [{ text: "connect@careermap.in", href: "mailto:connect@careermap.in" }] },
+  { Icon: PhoneOutlined, label: "Phone",  links: [
+      { text: "+91 97768 08179", href: "tel:+919776808179" },
+      { text: "+91 94372 08179", href: "tel:+919437208179" },
+    ] },
   { Icon: TeamOutlined,  label: "For",    value: "Students & parent career guidance" },
 ];
+
+const POLICY_URL = "https://thecareermap.in/policy/privacy_policy/42";
+const bottomLinks = ["Privacy Policy", "Terms of Service", "Support"];
+
+const contactLinkStyle = { color: "inherit", textDecoration: "none", transition: "color .15s" };
 
 export default function WebsiteFooter() {
   return (
@@ -105,14 +112,28 @@ export default function WebsiteFooter() {
           <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.22em", textTransform: "uppercase", color: "rgba(255,255,255,0.38)", marginBottom: 20 }}>
             Reach Us
           </div>
-          {contactItems.map(({ Icon, label, value }) => (
+          {contactItems.map(({ Icon, label, value, links }) => (
             <div key={label} style={{ display: "flex", alignItems: "flex-start", gap: 12, marginBottom: 16 }}>
               <div style={{ width: 34, height: 34, background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.12)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, color: "rgba(255,255,255,0.7)", fontSize: 15 }}>
                 <Icon />
               </div>
               <div>
                 <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", marginBottom: 2 }}>{label}</div>
-                <div style={{ fontSize: 13, color: "rgba(255,255,255,0.88)", lineHeight: 1.5 }}>{value}</div>
+                <div style={{ fontSize: 13, color: "rgba(255,255,255,0.88)", lineHeight: 1.5 }}>
+                  {links
+                    ? links.map((link, i) => (
+                        <span key={link.href}>
+                          {i > 0 && ", "}
+                          <a
+                            href={link.href}
+                            style={contactLinkStyle}
+                            onMouseEnter={e => { e.currentTarget.style.color = "#fff"; e.currentTarget.style.textDecoration = "underline"; }}
+                            onMouseLeave={e => { e.currentTarget.style.color = "inherit"; e.currentTarget.style.textDecoration = "none"; }}
+                          >{link.text}</a>
+                        </span>
+                      ))
+                    : value}
+                </div>
               </div>
             </div>
           ))}
@@ -124,12 +145,12 @@ export default function WebsiteFooter() {
         style={{ borderTop: "1px solid rgba(255,255,255,0.1)" }}>
         <div style={{ fontSize: 12, color: "rgba(255,255,255,0.35)" }}>© 2026 Career Map. All rights reserved. Developed by Seereon Consulting & IT Services</div>
         <div style={{ display: "flex", gap: 20 }}>
-          {["Privacy Policy", "Terms of Service", "Support"].map(label => (
-            <Link key={label} to="#"
+          {bottomLinks.map(label => (
+            <a key={label} href={POLICY_URL} target="_blank" rel="noopener noreferrer"
               style={{ fontSize: 12, color: "rgba(255,255,255,0.38)", textDecoration: "none", transition: "color .15s" }}
               onMouseEnter={e => e.currentTarget.style.color = "rgba(255,255,255,0.75)"}
               onMouseLeave={e => e.currentTarget.style.color = "rgba(255,255,255,0.38)"}
-            >{label}</Link>
+            >{label}</a>
           ))}
         </div>
       </div>
