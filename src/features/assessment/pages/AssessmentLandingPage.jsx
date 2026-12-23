@@ -22,6 +22,7 @@ import {
   getAssessmentAccessStatus,
   getMyAttempts,
   getPublishedAssessments,
+  getResumableAttempt,
   startAssessmentAttempt,
 } from "../../../api/psychometricAssessmentApi";
 import { useAuthStore } from "../../../store/authStore";
@@ -42,6 +43,8 @@ export default function AssessmentLandingPage() {
   const [publishedAssessments, setPublishedAssessments] = useState([]);
   const [myAttempts, setMyAttempts] = useState([]);
   const [latestCompletedAttempt, setLatestCompletedAttempt] = useState(null);
+  // Unfinished test the student can continue (answers, section and aptitude time are kept).
+  const [resumableAttempt, setResumableAttempt] = useState(null);
 
   useEffect(() => {
     loadData();
@@ -50,11 +53,16 @@ export default function AssessmentLandingPage() {
   async function loadData() {
     setLoading(true);
     try {
-      const [accessRes, assessmentsRes, attemptsRes] = await Promise.allSettled([
+      const [accessRes, assessmentsRes, attemptsRes, resumableRes] = await Promise.allSettled([
         getAssessmentAccessStatus(),
         getPublishedAssessments(),
         getMyAttempts(),
+        getResumableAttempt(),
       ]);
+
+      setResumableAttempt(
+        resumableRes.status === "fulfilled" && resumableRes.value?.attemptId ? resumableRes.value : null
+      );
 
       if (accessRes.status === "fulfilled" && accessRes.value) {
         setAccessStatus(accessRes.value);
@@ -72,8 +80,8 @@ export default function AssessmentLandingPage() {
         attemptsRes.status === "fulfilled" && Array.isArray(attemptsRes.value)
           ? attemptsRes.value
           : [];
-      // History lists COMPLETED tests only (each has a report). Unfinished attempts are never resumed
-      // (a fresh start creates a new attempt), so they are hidden instead of showing "In Progress / Abandoned".
+      // History lists COMPLETED tests only (each has a report). An unfinished test is shown as
+      // "Resume" in the action card instead (Start continues it rather than creating a new one).
       setMyAttempts(
         attempts.filter((a) => a.status === "completed" || a.status === "COMPLETED" || a.isCompleted === true)
       );
@@ -169,7 +177,9 @@ export default function AssessmentLandingPage() {
         return;
       }
 
-      message.success("Assessment initialized! Best of luck.");
+      message.success(
+        res?.resumed ? "Welcome back! Continuing where you left off." : "Assessment initialized! Best of luck."
+      );
       navigate(`/app/assessment/attempt/${attemptId}`);
     } catch (error) {
       console.error("Start assessment error:", error);
@@ -199,6 +209,12 @@ export default function AssessmentLandingPage() {
           ? "You have already completed your Psychometric Assessment and generated your 31-page Career Compass Report. To retake the assessment and track your new score, please subscribe to an assessment plan."
           : (accessStatus.message || "Please purchase a plan to retake the assessment.")
       );
+      return;
+    }
+
+    // An unfinished test exists: Start continues it, so no "fresh attempt" confirmation.
+    if (resumableAttempt) {
+      handleStartAssessment();
       return;
     }
 
@@ -360,10 +376,31 @@ export default function AssessmentLandingPage() {
                     <span className="inline-block rounded-full bg-emerald-400/20 px-3 py-1 text-xs font-bold text-emerald-200">
                       <UnlockOutlined className="mr-1" /> {accessStatus?.planTitle || "Assessment Unlocked"}
                     </span>
-                    <h3 className="mt-2 text-xl font-bold text-white">Ready to Discover Your Future?</h3>
-                    <p className="mt-1 text-xs text-rose-100">
-                      Takes ~35-45 mins. Your answers auto-save at every step.
-                    </p>
+                    {resumableAttempt ? (
+                      <>
+                        <h3 className="mt-2 text-xl font-bold text-white">Continue Your Assessment</h3>
+                        <p className="mt-1 text-xs text-rose-100">
+                          {Number(resumableAttempt.answeredQuestions) || 0} of{" "}
+                          {Number(resumableAttempt.totalQuestions) || TOTAL_ASSESSMENT_QUESTIONS} answered. Your answers
+                          and aptitude time are saved, so you continue where you stopped.
+                        </p>
+                        <Progress
+                          percent={Number(resumableAttempt.progressPercentage) || 0}
+                          showInfo={false}
+                          strokeColor="#facc15"
+                          trailColor="rgba(255,255,255,0.25)"
+                          size={["100%", 6]}
+                          className="!mt-3 !mb-0"
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <h3 className="mt-2 text-xl font-bold text-white">Ready to Discover Your Future?</h3>
+                        <p className="mt-1 text-xs text-rose-100">
+                          Takes ~35-45 mins. Your answers auto-save at every step.
+                        </p>
+                      </>
+                    )}
                     <Button
                       type="primary"
                       size="large"
@@ -371,7 +408,7 @@ export default function AssessmentLandingPage() {
                       onClick={handleStartAssessment}
                       className="mt-4 h-12 w-full rounded-xl border-none bg-amber-400 text-base font-bold text-slate-900 shadow-lg hover:bg-amber-300"
                     >
-                      🚀 Start Assessment Now
+                      {resumableAttempt ? "▶ Resume Assessment" : "🚀 Start Assessment Now"}
                     </Button>
                   </div>
                 )}
@@ -483,7 +520,7 @@ export default function AssessmentLandingPage() {
                   type="primary"
                   className="rounded-xl bg-[#9a2119] hover:bg-[#801812] font-bold"
                 >
-                  Start New Attempt
+                  {resumableAttempt ? "Resume Assessment" : "Start New Attempt"}
                 </Button>
               ) : (
                 <Button
@@ -512,7 +549,11 @@ export default function AssessmentLandingPage() {
                 onClick={handleStartAssessment}
                 className="mt-4 rounded-xl bg-[#9a2119] px-6 font-bold hover:bg-[#801812]"
               >
-                {isNoActivePlan ? "🔒 Unlock Assessment Plan" : "🚀 Start Your First Assessment"}
+                {isNoActivePlan
+                  ? "🔒 Unlock Assessment Plan"
+                  : resumableAttempt
+                  ? "▶ Resume Your Assessment"
+                  : "🚀 Start Your First Assessment"}
               </Button>
             </div>
           ) : (

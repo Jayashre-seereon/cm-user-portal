@@ -32,6 +32,7 @@ import {
   getAttemptQuestions,
   getAttemptStatus,
   saveAttemptAnswer,
+  saveAttemptProgress,
   saveBatchAttemptAnswers,
   submitAssessmentAttempt,
 } from "../../../api/psychometricAssessmentApi";
@@ -47,6 +48,8 @@ import {
 const APTITUDE_TIME_LIMIT_SECONDS = 40 * 60;
 // The timer turns red in the last 5 minutes.
 const APTITUDE_WARNING_SECONDS = 5 * 60;
+// While the aptitude timer runs, the time spent is saved to the server this often.
+const APTITUDE_PROGRESS_SAVE_MS = 15 * 1000;
 
 function isAptitudeSection(section, index) {
   const key = String(section?.code || section?.id || section?.key || section?.domain || "").toLowerCase();
@@ -93,14 +96,32 @@ export default function AssessmentTestPage() {
   const [isSubmitModalVisible, setIsSubmitModalVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitStepText, setSubmitStepText] = useState("");
-  const [aptitudeTimeLeft, setAptitudeTimeLeft] = useState(APTITUDE_TIME_LIMIT_SECONDS);
-  const [aptitudeExpired, setAptitudeExpired] = useState(false);
+  // Aptitude time already spent (seconds). Loaded from the server so a resumed test continues
+  // from where the student stopped; it does not count while the student is out of the test.
+  const [aptitudeUsedSeconds, setAptitudeUsedSeconds] = useState(0);
   const [aptitudeStarted, setAptitudeStarted] = useState(false);
+  const [pageVisible, setPageVisible] = useState(
+    () => typeof document === "undefined" || document.visibilityState !== "hidden"
+  );
+  const aptitudeTimeLeft = Math.max(0, APTITUDE_TIME_LIMIT_SECONDS - aptitudeUsedSeconds);
+  const aptitudeExpired = aptitudeStarted && aptitudeTimeLeft === 0;
 
   const pendingSavesRef = useRef({});
   const saveTimeoutRef = useRef(null);
   const flushRef = useRef(null);
-  const aptitudeTimerKey = `assessment:${attemptId}:aptitude-started-at`;
+  // Committed aptitude time (ms) plus the start of the running stretch (null while paused).
+  const aptitudeBaseMsRef = useRef(0);
+  const aptitudeRunStartRef = useRef(null);
+  const lastSavedAptitudeRef = useRef(0);
+  const currentSectionIndexRef = useRef(0);
+  // The attempt the progress refs above belong to (null until it has loaded or once submitted).
+  const progressAttemptIdRef = useRef(null);
+  const saveProgressRef = useRef(null);
+  // Only the latest load may apply its result (React StrictMode runs the load effect twice in
+  // dev; a late duplicate must not reset the running aptitude timer).
+  const loadRequestRef = useRef(0);
+  // Older builds kept the aptitude start time in localStorage; it is no longer used.
+  const legacyAptitudeTimerKey = `assessment:${attemptId}:aptitude-started-at`;
 
   useEffect(() => {
     loadTestQuestions();
@@ -108,6 +129,13 @@ export default function AssessmentTestPage() {
   }, [attemptId]);
 
   async function loadTestQuestions() {
+    const requestId = loadRequestRef.current + 1;
+    loadRequestRef.current = requestId;
+    const isStale = () => loadRequestRef.current !== requestId;
+    // Resume progress belongs to one attempt: no progress saves until this one has loaded.
+    progressAttemptIdRef.current = null;
+    aptitudeRunStartRef.current = null;
+    setAptitudeStarted(false);
     setLoading(true);
     setLoadError("");
     try {
@@ -115,6 +143,13 @@ export default function AssessmentTestPage() {
       let initialAnswers = {};
 
       const data = await getAttemptQuestions(attemptId);
+      if (isStale()) return;
+
+      // A submitted test is never editable again: open its report instead.
+      if (String(data?.status || "").toLowerCase() === "completed") {
+        navigate(`/app/assessment/attempt/${attemptId}/result`, { replace: true });
+        return;
+      }
 
       if (data && Array.isArray(data.sections) && data.sections.length > 0) {
         loadedSections = data.sections;
@@ -147,9 +182,31 @@ export default function AssessmentTestPage() {
         }
       });
 
+      // Resume: aptitude time already spent and the section the student was on.
+      const usedSeconds = Math.max(0, Math.floor(Number(data?.aptitudeSecondsUsed) || 0));
+      aptitudeBaseMsRef.current = usedSeconds * 1000;
+      aptitudeRunStartRef.current = null;
+      lastSavedAptitudeRef.current = usedSeconds;
+      setAptitudeUsedSeconds(usedSeconds);
+      setAptitudeStarted(usedSeconds > 0);
+
+      const savedIndex = Number(data?.lastSectionIndex);
+      const startIndex =
+        Number.isInteger(savedIndex) && savedIndex >= 0 && savedIndex < loadedSections.length ? savedIndex : 0;
+      currentSectionIndexRef.current = startIndex;
+      setCurrentSectionIndex(startIndex);
+      progressAttemptIdRef.current = attemptId;
+
+      try {
+        window.localStorage.removeItem(legacyAptitudeTimerKey);
+      } catch (_e) {
+        // storage unavailable: nothing to clean up
+      }
+
       setSections(loadedSections);
       setAnswers(initialAnswers);
     } catch (err) {
+      if (isStale()) return;
       console.warn("Could not fetch remote questions:", err?.message);
       const data = err.response?.data;
       if (data?.requiresNewPlan || err.response?.status === 403 || data?.reason === "ALREADY_COMPLETED" || data?.reason === "NO_ACTIVE_PLAN") {
@@ -173,28 +230,9 @@ export default function AssessmentTestPage() {
       setSections([]);
       setLoadError(data?.message || err?.message || "Could not load the assessment questions.");
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }
-
-  // Aptitude timer (APTITUDE_TIME_LIMIT_SECONDS). Shown as a guide; not enforced for now.
-  useEffect(() => {
-    if (loading || !sections.some((section, index) => isAptitudeSection(section, index))) return;
-    let startedAt = Number(window.localStorage.getItem(aptitudeTimerKey));
-    if (!startedAt) {
-      startedAt = Date.now();
-      window.localStorage.setItem(aptitudeTimerKey, String(startedAt));
-    }
-    setAptitudeStarted(true);
-    const updateTime = () => {
-      const remaining = Math.max(0, APTITUDE_TIME_LIMIT_SECONDS - Math.floor((Date.now() - startedAt) / 1000));
-      setAptitudeTimeLeft(remaining);
-      if (remaining === 0) setAptitudeExpired(true);
-    };
-    updateTime();
-    const timer = window.setInterval(updateTime, 1000);
-    return () => window.clearInterval(timer);
-  }, [sections, aptitudeTimerKey, loading]);
 
   // Current active section
   const activeSection = useMemo(() => {
@@ -205,6 +243,80 @@ export default function AssessmentTestPage() {
   const activeDomainMeta = useMemo(() => {
     return getDomainMeta(activeSection, currentSectionIndex);
   }, [activeSection, currentSectionIndex]);
+
+  const isAptitudeActive = Boolean(activeSection) && isAptitudeSection(activeSection, currentSectionIndex);
+
+  // Aptitude time spent so far, in whole seconds (committed + the running stretch).
+  function getAptitudeUsedSeconds() {
+    const runStart = aptitudeRunStartRef.current;
+    const runningMs = runStart ? Math.max(0, Date.now() - runStart) : 0;
+    return Math.floor((aptitudeBaseMsRef.current + runningMs) / 1000);
+  }
+
+  function pauseAptitudeTimer() {
+    const runStart = aptitudeRunStartRef.current;
+    if (!runStart) return;
+    aptitudeBaseMsRef.current += Math.max(0, Date.now() - runStart);
+    aptitudeRunStartRef.current = null;
+  }
+
+  // Saves aptitude time spent (only when it grew) and, if given, the current section.
+  // Best effort: a failed save is retried by the next one, and answers are saved separately.
+  async function saveProgress({ sectionIndex } = {}) {
+    const targetAttemptId = progressAttemptIdRef.current;
+    if (!targetAttemptId) return;
+    const payload = {};
+    const used = getAptitudeUsedSeconds();
+    if (used > lastSavedAptitudeRef.current) payload.aptitudeSecondsUsed = used;
+    if (Number.isInteger(sectionIndex)) payload.lastSectionIndex = sectionIndex;
+    if (Object.keys(payload).length === 0) return;
+    try {
+      await saveAttemptProgress(targetAttemptId, payload);
+      if (payload.aptitudeSecondsUsed !== undefined && progressAttemptIdRef.current === targetAttemptId) {
+        lastSavedAptitudeRef.current = Math.max(lastSavedAptitudeRef.current, payload.aptitudeSecondsUsed);
+      }
+    } catch (e) {
+      console.warn("Progress save failed:", e?.message);
+    }
+  }
+  saveProgressRef.current = saveProgress;
+
+  // The aptitude timer pauses while the tab is hidden or closed (the student is out of the test).
+  useEffect(() => {
+    const handleVisibility = () => setPageVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => document.removeEventListener("visibilitychange", handleVisibility);
+  }, []);
+
+  // The aptitude clock starts the first time the aptitude section is opened.
+  useEffect(() => {
+    if (!loading && isAptitudeActive) setAptitudeStarted(true);
+  }, [loading, isAptitudeActive]);
+
+  // Aptitude timer (APTITUDE_TIME_LIMIT_SECONDS). Shown as a guide; not enforced for now.
+  // Once started it keeps running in every section while the test is open. It pauses only when
+  // the student leaves the test (Exit, closed or hidden tab) and, when the test is resumed,
+  // continues from the time already spent instead of starting again.
+  useEffect(() => {
+    if (loading || !aptitudeStarted || !pageVisible) return;
+    aptitudeRunStartRef.current = Date.now();
+    const updateTime = () => {
+      // While this effect is active the clock must be running: if a reload of the saved time
+      // cleared the running stretch, start it again from now (never freeze the countdown).
+      if (!aptitudeRunStartRef.current) aptitudeRunStartRef.current = Date.now();
+      setAptitudeUsedSeconds(getAptitudeUsedSeconds());
+    };
+    updateTime();
+    const ticker = window.setInterval(updateTime, 1000);
+    const saver = window.setInterval(() => saveProgressRef.current?.(), APTITUDE_PROGRESS_SAVE_MS);
+    return () => {
+      window.clearInterval(ticker);
+      window.clearInterval(saver);
+      pauseAptitudeTimer();
+      setAptitudeUsedSeconds(getAptitudeUsedSeconds());
+      saveProgressRef.current?.();
+    };
+  }, [loading, attemptId, aptitudeStarted, pageVisible]);
 
   // Overall progress statistics
   const totalQuestionsCount = useMemo(() => {
@@ -318,6 +430,8 @@ export default function AssessmentTestPage() {
   // Flush pending answers when leaving the page / closing the tab
   useEffect(() => {
     const handleBeforeUnload = (event) => {
+      // Best-effort save of aptitude time spent so a resumed test continues from here.
+      saveProgressRef.current?.();
       if (Object.keys(pendingSavesRef.current).length > 0) {
         flushRef.current?.();
         event.preventDefault();
@@ -332,8 +446,12 @@ export default function AssessmentTestPage() {
   }, []);
 
   async function handleExitTest() {
-    const ok = await flushPendingSaves();
+    const [ok] = await Promise.all([
+      flushPendingSaves(),
+      saveProgress({ sectionIndex: currentSectionIndexRef.current }),
+    ]);
     if (ok) {
+      message.info("Your progress is saved. You can resume the test anytime.");
       navigate("/app/assessment");
       return;
     }
@@ -368,6 +486,10 @@ export default function AssessmentTestPage() {
           setSaveStatus("error");
         });
     }
+
+    // Remember the section so a resumed test opens here.
+    currentSectionIndexRef.current = newIndex;
+    saveProgress({ sectionIndex: newIndex });
 
     setCurrentSectionIndex(newIndex);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -419,6 +541,8 @@ export default function AssessmentTestPage() {
       await new Promise((r) => setTimeout(r, 500));
 
       setSubmitStepText("Calculating Career Clusters & Readiness Score...");
+      // No progress saves once the attempt is being submitted (restored below if it fails).
+      progressAttemptIdRef.current = null;
       await submitAssessmentAttempt(attemptId);
 
       setSubmitStepText("Generating your Career Compass Report...");
@@ -427,6 +551,7 @@ export default function AssessmentTestPage() {
       message.success("Assessment submitted successfully! A copy of your report link has been sent to your registered email.");
       navigate(`/app/assessment/attempt/${attemptId}/result`, { replace: true });
     } catch (err) {
+      if (attemptId) progressAttemptIdRef.current = attemptId;
       console.warn("Submit test failed:", err?.message);
       // Stay on the test; only a successful submit navigates to the report.
       message.error(
@@ -490,8 +615,7 @@ export default function AssessmentTestPage() {
 
   const isLastSection = currentSectionIndex === sections.length - 1;
   const currentSectionQuestions = activeSection?.questions || [];
-  const isAptitudeActive = isAptitudeSection(activeSection, currentSectionIndex);
-const aptitudeTimerLabel = `${String(Math.floor(aptitudeTimeLeft / 60)).padStart(2, "0")}:${String(aptitudeTimeLeft % 60).padStart(2, "0")}`;
+  const aptitudeTimerLabel = `${String(Math.floor(aptitudeTimeLeft / 60)).padStart(2, "0")}:${String(aptitudeTimeLeft % 60).padStart(2, "0")}`;
 
   return (
     <div className="assessment-test min-h-screen text-slate-800 antialiased">
@@ -580,10 +704,12 @@ const aptitudeTimerLabel = `${String(Math.floor(aptitudeTimeLeft / 60)).padStart
                   {totalAnsweredCount} / {totalQuestionsCount} ({overallPercent}%)
                 </span>
               </div>
-              {/* Temporarily disabled: aptitude countdown badge. */}
-              {isAptitudeActive && aptitudeStarted && (
+              {/* Aptitude countdown: shown in every section once it has started (it keeps running). */}
+              {aptitudeStarted && (
                 <Tag color={aptitudeTimeLeft <= APTITUDE_WARNING_SECONDS ? "red" : "cyan"} className="m-0 rounded-lg font-bold tabular-nums">
-                  <ClockCircleOutlined className="mr-1" /> {aptitudeExpired ? "Time expired" : aptitudeTimerLabel}
+                  <ClockCircleOutlined className="mr-1" />
+                  {isAptitudeActive ? "" : "Aptitude "}
+                  {aptitudeExpired ? "Time expired" : aptitudeTimerLabel}
                 </Tag>
               )}
               
